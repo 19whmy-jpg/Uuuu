@@ -22,30 +22,130 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Find Project & Build Debug APK
+      - name: Extract, Fix Java Strings & Build APK
         run: |
-          PROJECT_FILE=$(find . -maxdepth 3 \( -name "settings.gradle" -o -name "settings.gradle.kts" \) | head -n 1)
+          for z in *.zip; do
+            if [ -f "$z" ]; then
+              echo "Extracting $z..."
+              unzip -q -o "$z" -d extracted_project
+            fi
+          done
+
+          PROJECT_FILE=$(find . -maxdepth 5 \( -name "settings.gradle" -o -name "settings.gradle.kts" \) | head -n 1)
           if [ -z "$PROJECT_FILE" ]; then
-            PROJECT_FILE=$(find . -maxdepth 3 \( -name "build.gradle" -o -name "build.gradle.kts" \) | head -n 1)
+            PROJECT_FILE=$(find . -maxdepth 5 \( -name "build.gradle" -o -name "build.gradle.kts" \) | head -n 1)
           fi
+
           if [ -z "$PROJECT_FILE" ]; then
-            echo "لم يتم العثور على ملفات Gradle. محتويات الفرع الحالي:"
-            find . -maxdepth 3
+            echo "لم يتم العثور على ملفات Gradle"
             exit 1
           fi
+
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
           echo "Found Gradle project in: $PROJECT_DIR"
           cd "$PROJECT_DIR"
+
+          python3 - << 'EOF'
+          import pathlib
+
+          def fix_java(text):
+              text = text.replace('\r\n', '\n').replace('\r', '\n')
+              out = []
+              i = 0
+              n = len(text)
+              state = 'NORMAL'
+              while i < n:
+                  if state == 'NORMAL':
+                      if text[i:i+2] == '//':
+                          state = 'LINE_COMMENT'
+                          out.append('//')
+                          i += 2
+                      elif text[i:i+2] == '/*':
+                          state = 'BLOCK_COMMENT'
+                          out.append('/*')
+                          i += 2
+                      elif text[i:i+3] == '"""':
+                          state = 'TEXT_BLOCK'
+                          out.append('"""')
+                          i += 3
+                      elif text[i] == '"':
+                          state = 'STRING'
+                          out.append('"')
+                          i += 1
+                      elif text[i] == "'":
+                          state = 'CHAR'
+                          out.append("'")
+                          i += 1
+                      else:
+                          out.append(text[i])
+                          i += 1
+                  elif state == 'LINE_COMMENT':
+                      out.append(text[i])
+                      if text[i] == '\n':
+                          state = 'NORMAL'
+                      i += 1
+                  elif state == 'BLOCK_COMMENT':
+                      if text[i:i+2] == '*/':
+                          out.append('*/')
+                          state = 'NORMAL'
+                          i += 2
+                      else:
+                          out.append(text[i])
+                          i += 1
+                  elif state == 'TEXT_BLOCK':
+                      if text[i] == '\\' and i + 1 < n:
+                          out.append(text[i:i+2])
+                          i += 2
+                      elif text[i:i+3] == '"""':
+                          out.append('"""')
+                          state = 'NORMAL'
+                          i += 3
+                      else:
+                          out.append(text[i])
+                          i += 1
+                  elif state == 'CHAR':
+                      if text[i] == '\\' and i + 1 < n:
+                          out.append(text[i:i+2])
+                          i += 2
+                      elif text[i] in ("'", '\n'):
+                          out.append(text[i])
+                          state = 'NORMAL'
+                          i += 1
+                      else:
+                          out.append(text[i])
+                          i += 1
+                  elif state == 'STRING':
+                      if text[i] == '\\' and i + 1 < n:
+                          out.append(text[i:i+2])
+                          i += 2
+                      elif text[i] == '"':
+                          out.append('"')
+                          state = 'NORMAL'
+                          i += 1
+                      elif text[i] == '\n':
+                          out.append('\\n')
+                          i += 1
+                      else:
+                          out.append(text[i])
+                          i += 1
+              return ''.join(out)
+
+          for p in pathlib.Path('.').rglob('*.java'):
+              orig = p.read_text(encoding='utf-8', errors='replace')
+              fixed = fix_java(orig)
+              if fixed != orig:
+                  print(f"Fixed unclosed strings in: {p}")
+                  p.write_text(fixed, encoding='utf-8')
+          EOF
+
+          rm -f local.properties
+
           if [ -f "./gradlew" ]; then
+            sed -i 's/\r$//' gradlew
             chmod +x gradlew
-            ./gradlew assembleDebug
+            ./gradlew assembleDebug --no-daemon
           else
-            gradle assembleDebug
+            gradle assembleDebug --no-daemon
           fi
 
       - name: Upload APK to GitHub Release
@@ -53,4 +153,4 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: Build #${{ github.run_number }}
-          files: "**/build/outputs/apk/debug/*.apk"
+          files: "**/build/outputs/apk/**/*.apk"
