@@ -1,3 +1,4 @@
+
 name: Build APK & Release
 
 on:
@@ -22,7 +23,18 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Extract, Auto-Fix Source & Build APK
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Accept Android SDK Licenses
+        run: |
+          if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Extract, Auto-Fix & Build APK
         run: |
           for z in *.zip; do
             if [ -f "$z" ]; then
@@ -135,18 +147,18 @@ jobs:
                   orig = p.read_text(encoding='utf-8', errors='replace')
                   fixed = fix_code(orig)
                   if fixed != orig:
-                      print(f"Auto-fixed string newlines in: {p}")
+                      print(f"Auto-fixed: {p}")
                       p.write_text(fixed, encoding='utf-8')
           EOF
 
           rm -f local.properties
 
-          if [ -f "./gradlew" ]; then
+          if [ -f "./gradlew" ] && [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
             sed -i 's/\r$//' gradlew
             chmod +x gradlew
-            ./gradlew assembleDebug --no-daemon --stacktrace
+            ./gradlew assembleDebug --no-daemon
           else
-            gradle assembleDebug --no-daemon --stacktrace
+            gradle assembleDebug --no-daemon
           fi
 
       - name: Upload APK to GitHub Release
