@@ -1,4 +1,3 @@
-
 name: Build APK & Release
 
 on:
@@ -30,15 +29,15 @@ jobs:
 
       - name: Accept Android SDK Licenses
         run: |
-          if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          SDKMANAGER=$(find "$ANDROID_HOME" -name "sdkmanager" 2>/dev/null | head -n 1)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           fi
 
       - name: Extract, Auto-Fix & Build APK
         run: |
           for z in *.zip; do
             if [ -f "$z" ]; then
-              echo "Extracting $z..."
               unzip -q -o "$z" -d extracted_project
             fi
           done
@@ -48,13 +47,7 @@ jobs:
             PROJECT_FILE=$(find . -maxdepth 5 \( -name "build.gradle" -o -name "build.gradle.kts" \) | head -n 1)
           fi
 
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "Gradle project not found!"
-            exit 1
-          fi
-
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
-          echo "Found Gradle project in: $PROJECT_DIR"
           cd "$PROJECT_DIR"
 
           python3 - << 'EOF'
@@ -62,84 +55,35 @@ jobs:
 
           def fix_code(text):
               text = text.lstrip('\ufeff').replace('\r\n', '\n').replace('\r', '\n')
-              out = []
-              i = 0
-              n = len(text)
-              state = 'NORMAL'
+              out, i, n, state = [], 0, len(text), 'NORMAL'
               while i < n:
                   if state == 'NORMAL':
-                      if text[i:i+2] == '//':
-                          state = 'LINE_COMMENT'
-                          out.append('//')
-                          i += 2
-                      elif text[i:i+2] == '/*':
-                          state = 'BLOCK_COMMENT'
-                          out.append('/*')
-                          i += 2
-                      elif text[i:i+3] == '"""':
-                          state = 'TEXT_BLOCK'
-                          out.append('"""')
-                          i += 3
-                      elif text[i] == '"':
-                          state = 'STRING'
-                          out.append('"')
-                          i += 1
-                      elif text[i] == "'":
-                          state = 'CHAR'
-                          out.append("'")
-                          i += 1
-                      else:
-                          out.append(text[i])
-                          i += 1
+                      if text[i:i+2] == '//': state = 'LINE_COMMENT'; out.append('//'); i += 2
+                      elif text[i:i+2] == '/*': state = 'BLOCK_COMMENT'; out.append('/*'); i += 2
+                      elif text[i:i+3] == '"""': state = 'TEXT_BLOCK'; out.append('"""'); i += 3
+                      elif text[i] == '"': state = 'STRING'; out.append('"'); i += 1
+                      elif text[i] == "'": state = 'CHAR'; out.append("'"); i += 1
+                      else: out.append(text[i]); i += 1
                   elif state == 'LINE_COMMENT':
                       out.append(text[i])
-                      if text[i] == '\n':
-                          state = 'NORMAL'
+                      if text[i] == '\n': state = 'NORMAL'
                       i += 1
                   elif state == 'BLOCK_COMMENT':
-                      if text[i:i+2] == '*/':
-                          out.append('*/')
-                          state = 'NORMAL'
-                          i += 2
-                      else:
-                          out.append(text[i])
-                          i += 1
+                      if text[i:i+2] == '*/': out.append('*/'); state = 'NORMAL'; i += 2
+                      else: out.append(text[i]); i += 1
                   elif state == 'TEXT_BLOCK':
-                      if text[i] == '\\' and i + 1 < n:
-                          out.append(text[i:i+2])
-                          i += 2
-                      elif text[i:i+3] == '"""':
-                          out.append('"""')
-                          state = 'NORMAL'
-                          i += 3
-                      else:
-                          out.append(text[i])
-                          i += 1
+                      if text[i] == '\\' and i + 1 < n: out.append(text[i:i+2]); i += 2
+                      elif text[i:i+3] == '"""': out.append('"""'); state = 'NORMAL'; i += 3
+                      else: out.append(text[i]); i += 1
                   elif state == 'CHAR':
-                      if text[i] == '\\' and i + 1 < n:
-                          out.append(text[i:i+2])
-                          i += 2
-                      elif text[i] in ("'", '\n'):
-                          out.append(text[i])
-                          state = 'NORMAL'
-                          i += 1
-                      else:
-                          out.append(text[i])
-                          i += 1
+                      if text[i] == '\\' and i + 1 < n: out.append(text[i:i+2]); i += 2
+                      elif text[i] in ("'", '\n'): out.append(text[i]); state = 'NORMAL'; i += 1
+                      else: out.append(text[i]); i += 1
                   elif state == 'STRING':
-                      if text[i] == '\\' and i + 1 < n:
-                          out.append(text[i:i+2])
-                          i += 2
-                      elif text[i] == '"':
-                          out.append('"')
-                          state = 'NORMAL'
-                          i += 1
-                      elif text[i] == '\n':
-                          out.append('\\n')
-                          i += 1
-                      else:
-                          out.append(text[i])
-                          i += 1
+                      if text[i] == '\\' and i + 1 < n: out.append(text[i:i+2]); i += 2
+                      elif text[i] == '"': out.append('"'); state = 'NORMAL'; i += 1
+                      elif text[i] == '\n': out.append('\\n'); i += 1
+                      else: out.append(text[i]); i += 1
               return ''.join(out)
 
           for ext in ('*.java', '*.kt'):
@@ -147,18 +91,26 @@ jobs:
                   orig = p.read_text(encoding='utf-8', errors='replace')
                   fixed = fix_code(orig)
                   if fixed != orig:
-                      print(f"Auto-fixed: {p}")
                       p.write_text(fixed, encoding='utf-8')
           EOF
 
           rm -f local.properties
 
+          set +e
           if [ -f "./gradlew" ] && [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
             sed -i 's/\r$//' gradlew
             chmod +x gradlew
-            ./gradlew assembleDebug --no-daemon
+            ./gradlew assembleDebug --no-daemon > build.log 2>&1
           else
-            gradle assembleDebug --no-daemon
+            gradle assembleDebug --no-daemon > build.log 2>&1
+          fi
+          EXIT_CODE=$?
+          set -e
+
+          if [ $EXIT_CODE -ne 0 ]; then
+            echo "========== EXACT ERROR =========="
+            grep -E -C 4 "FAILURE:|Execution failed|error:|Error:|Exception|CMake Error|NDK" build.log | tail -n 45
+            exit $EXIT_CODE
           fi
 
       - name: Upload APK to GitHub Release
