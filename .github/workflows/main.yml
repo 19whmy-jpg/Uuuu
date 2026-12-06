@@ -22,7 +22,7 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Extract, Fix Java Strings & Build APK
+      - name: Extract, Auto-Fix Source & Build APK
         run: |
           for z in *.zip; do
             if [ -f "$z" ]; then
@@ -37,7 +37,7 @@ jobs:
           fi
 
           if [ -z "$PROJECT_FILE" ]; then
-            echo "لم يتم العثور على ملفات Gradle"
+            echo "Gradle project not found!"
             exit 1
           fi
 
@@ -48,8 +48,8 @@ jobs:
           python3 - << 'EOF'
           import pathlib
 
-          def fix_java(text):
-              text = text.replace('\r\n', '\n').replace('\r', '\n')
+          def fix_code(text):
+              text = text.lstrip('\ufeff').replace('\r\n', '\n').replace('\r', '\n')
               out = []
               i = 0
               n = len(text)
@@ -130,12 +130,13 @@ jobs:
                           i += 1
               return ''.join(out)
 
-          for p in pathlib.Path('.').rglob('*.java'):
-              orig = p.read_text(encoding='utf-8', errors='replace')
-              fixed = fix_java(orig)
-              if fixed != orig:
-                  print(f"Fixed unclosed strings in: {p}")
-                  p.write_text(fixed, encoding='utf-8')
+          for ext in ('*.java', '*.kt'):
+              for p in pathlib.Path('.').rglob(ext):
+                  orig = p.read_text(encoding='utf-8', errors='replace')
+                  fixed = fix_code(orig)
+                  if fixed != orig:
+                      print(f"Auto-fixed string newlines in: {p}")
+                      p.write_text(fixed, encoding='utf-8')
           EOF
 
           rm -f local.properties
@@ -143,9 +144,9 @@ jobs:
           if [ -f "./gradlew" ]; then
             sed -i 's/\r$//' gradlew
             chmod +x gradlew
-            ./gradlew assembleDebug --no-daemon
+            ./gradlew assembleDebug --no-daemon --stacktrace
           else
-            gradle assembleDebug --no-daemon
+            gradle assembleDebug --no-daemon --stacktrace
           fi
 
       - name: Upload APK to GitHub Release
